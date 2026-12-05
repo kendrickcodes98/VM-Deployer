@@ -1,54 +1,119 @@
 # KENDRICK CODES — VM Deployer
 
-A Bash-based VM deployment project built around Docker and QEMU/KVM.
+A universal VM deployment script built with Bash, Docker, and QEMU/KVM.
 
-**Status: Work in progress**
+Deploy and manage virtual machine environments through one interactive script.
 
-The project is being developed to provide an interactive way to deploy and manage virtual machine environments from a Linux host.
+## Supported operating systems
 
-## Planned deployments
+| OS | Versions |
+|---|---|
+| Windows | Windows 10 |
+| Proxmox VE | Latest supported release |
+| Ubuntu | 22.04 / 24.04 |
+| Debian | 12 / 13 |
 
-- Windows 10 — RDP environment
-- Proxmox VE
-- Ubuntu 22.04 / 24.04
-- Debian 12 / 13
+## Features
 
-## Planned features
-
-- Interactive deployment menu
-- Configurable CPU and RAM
-- Custom disk allocation
-- Storage selection
+- Interactive VM deployment menu
+- Configurable RAM, CPU, and disk
+- Custom storage selection
 - Port configuration
-- Docker container management
-- KVM acceleration when available
+- Docker-based deployment
+- KVM acceleration support
+- Container management
+- Restart policies
+- Deployment logs and status information
 
 ## Requirements
 
-- Debian or Ubuntu-based Linux host
+- Linux host (Debian/Ubuntu recommended)
 - Root access
 - Docker
 - CPU virtualization support
-- Sufficient RAM and storage
+- `/dev/kvm` recommended
+- Enough RAM and disk space for your selected VM
 
 ## Installation
 
-Once the deployment script is complete:
+Run these commands on your Linux server:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh -o script.sh
+```
+
+Make the script executable:
+
+```bash
 chmod +x script.sh
+```
+
+Run it:
+
+```bash
 sudo ./script.sh
 ```
 
-## Project
+Alternatively, as root:
 
-**Author:** KENDRICK CODES
+```bash
+bash script.sh
+```
 
-**GitHub:** https://github.com/kendrickcodes98
+## Direct script
 
-**Repository:** https://github.com/kendrickcodes98/VM-Deployer
+[Download script.sh](https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh)
 
-## Disclaimer
+## Docker management
 
-This project is under development. Features listed as planned are not necessarily available in the current script. Do not use the current incomplete script for production deployments.
+List containers:
+
+```bash
+docker ps -a
+```
+
+View logs:
+
+```bash
+docker logs -f CONTAINER_NAME
+```
+
+Stop a container:
+
+```bash
+docker stop CONTAINER_NAME
+```
+
+Start a container:
+
+```bash
+docker start CONTAINER_NAME
+```
+
+Remove a container:
+
+```bash
+docker rm -f CONTAINER_NAME
+```
+
+## Important notes
+
+- KVM acceleration is recommended for better performance.
+- VM performance depends on your host hardware and allocated resources.
+- Initial deployment may take time while images are downloaded and initialized.
+- Only deploy on systems you own or have permission to administer.
+- Avoid exposing RDP or management ports directly to the public internet.
+
+## Author
+
+**KENDRICK CODES**
+
+GitHub: https://github.com/kendrickcodes98
+
+Repository: https://github.com/kendrickcodes98/VM-Deployer
+
+Script: https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh
+
+---
+
+*Project status: Under development.*
