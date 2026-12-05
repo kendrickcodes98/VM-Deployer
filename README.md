@@ -39,33 +39,14 @@ Deploy and manage virtual machine environments through one interactive script.
 Run these commands on your Linux server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh -o script.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh | tr -d '\r')
 ```
-
-Make the script executable:
-
-```bash
-chmod +x script.sh
-```
-
-Run it:
-
-```bash
-sudo ./script.sh
-```
-
-Alternatively, as root:
-
-```bash
-bash script.sh
-```
-
 ## Direct script
 
 [Download script.sh](https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh)
 
 ## Docker management
-
+( You can use the script too for managing)
 List containers:
 
 ```bash
