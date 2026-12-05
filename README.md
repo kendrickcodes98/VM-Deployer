@@ -1,12 +1,6 @@
 # VM-Deployer
 A universal Linux VM deployer for Windows 10, Proxmox VE, Ubuntu and Debian. Powered by Docker and QEMU/KVM with persistent storage and automatic restarts.
 
-# VM Deployer
-
-A universal VM deployment script by **KENDRICK CODES**.
-
-Deploy and manage virtual machines on Linux using Docker and QEMU/KVM. No need to manually configure every container.
-
 ## Supported Operating Systems
 
 | Operating System | Versions |
