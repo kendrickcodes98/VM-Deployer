@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Self-heal: if saved with Windows (CRLF) line endings, strip them and re-exec.
+[ -z "${__KCRLF:-}" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -f "${BASH_SOURCE[0]}" ] && [ -r "${BASH_SOURCE[0]}" ] && __ktmp=$(mktemp) && tr -d '\r' < "${BASH_SOURCE[0]}" > "$__ktmp" && export __KCRLF=1 && exec bash "$__ktmp" "$@";
 # ============================================================================
 #  KENDRICK CODES — VM / RDP Deployer
 #  github.com/kendrickcodes98
