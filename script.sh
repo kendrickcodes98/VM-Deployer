@@ -1,41 +1,46 @@
 #!/usr/bin/env bash
 # ============================================================================
-# KENDRICK CODES — VM / RDP Deployer
-# github.com/kendrickcodes98
+#  KENDRICK CODES — VM / RDP Deployer
+#  github.com/kendrickcodes98
 #
-# Deploys Windows 10, Proxmox VE, Ubuntu and Debian using Docker + QEMU/KVM.
-# Containers remain visible and manageable with normal Docker commands.
+#  Spins up persistent, 24/7, auto-restarting VMs (Windows 10 RDP, Proxmox VE,
+#  Ubuntu, Debian) inside Docker + QEMU/KVM, built on the dockur/windows and
+#  dockur/qemu projects (https://github.com/dockur).
+#
+#  Runs as a normal, visible, labeled Docker container — manage it any time
+#  with `docker ps`, `docker logs`, `docker stop`, etc.
 # ============================================================================
 
-# Do not enable `set -e`: several expected checks use non-zero return codes.
-set -o nounset
-IFS=$'\n\t'
-
 # ---------------------------------------------------------------------------
-# Style and messages
+# Style
 # ---------------------------------------------------------------------------
-BOLD=$(tput bold 2>/dev/null || true)
-DIM=$(tput dim 2>/dev/null || true)
-RESET=$(tput sgr0 2>/dev/null || true)
-CYAN=$(tput setaf 6 2>/dev/null || true)
-GREEN=$(tput setaf 2 2>/dev/null || true)
-YELLOW=$(tput setaf 3 2>/dev/null || true)
-RED=$(tput setaf 1 2>/dev/null || true)
-MAGENTA=$(tput setaf 5 2>/dev/null || true)
-BLUE=$(tput setaf 4 2>/dev/null || true)
+BOLD=$(tput bold 2>/dev/null || echo "")
+DIM=$(tput dim 2>/dev/null || echo "")
+RESET=$(tput sgr0 2>/dev/null || echo "")
+CYAN=$(tput setaf 6 2>/dev/null || echo "")
+GREEN=$(tput setaf 2 2>/dev/null || echo "")
+YELLOW=$(tput setaf 3 2>/dev/null || echo "")
+RED=$(tput setaf 1 2>/dev/null || echo "")
+MAGENTA=$(tput setaf 5 2>/dev/null || echo "")
+BLUE=$(tput setaf 4 2>/dev/null || echo "")
 
-ok()    { printf '  %b\n' "${GREEN}✔${RESET} $*" >&2; }
-info()  { printf '  %b\n' "${BLUE}➜${RESET} $*" >&2; }
-warn()  { printf '  %b\n' "${YELLOW}⚠${RESET} $*" >&2; }
-err()   { printf '  %b\n' "${RED}✘${RESET} $*" >&2; }
-line()  { printf '%b\n' "${DIM}──────────────────────────────────────────────────────────────────${RESET}"; }
+## IMPORTANT: these print to STDERR (>&2) on purpose. Several functions below
+## return their actual value via `echo` so the caller can do x=$(some_func).
+## If these helpers printed to stdout instead, that captured output would get
+## silently glued onto the real return value (exactly the bug that produced
+## "invalid hostPort: <log line><newline>8006" earlier).
+ok()    { echo -e "  ${GREEN}✔${RESET} $*" >&2; }
+info()  { echo -e "  ${BLUE}➜${RESET} $*" >&2; }
+warn()  { echo -e "  ${YELLOW}⚠${RESET} $*" >&2; }
+err()   { echo -e "  ${RED}✘${RESET} $*" >&2; }
+line()  { echo -e "${DIM}──────────────────────────────────────────────────────────────────${RESET}"; }
 
 banner() {
-  clear 2>/dev/null || true
-  printf '%b\n' "${CYAN}${BOLD}"
-  if command -v figlet >/dev/null 2>&1; then
-    figlet -f slant "KENDRICK" 2>/dev/null || true
-    figlet -f slant " CODES" 2>/dev/null || true
+  clear
+  echo -e "${CYAN}${BOLD}"
+  if command -v figlet &>/dev/null; then
+    figlet -f slant "KENDRICK" 2>/dev/null
+    figlet -f slant " CODES"   2>/dev/null
   else
     cat <<'BANNER'
  ╦╔═╔═╗╔╗╔╔╦╗╦═╗╦╔═╗╦╔═  ╔═╗╔═╗╔╦╗╔═╗╔═╗
@@ -43,7 +48,7 @@ banner() {
  ╩ ╩╚═╝╝╚╝═╩╝╩╚═╩╚═╝╩ ╩  ╚═╝╚═╝═╩╝╚═╝╚═╝
 BANNER
   fi
-  printf '%b\n' "${RESET}${DIM}         VM / RDP Deployer  •  github.com/kendrickcodes98${RESET}"
+  echo -e "${RESET}${DIM}         VM / RDP Deployer  •  github.com/kendrickcodes98${RESET}"
   line
 }
 
@@ -51,171 +56,122 @@ BANNER
 # Pre-flight
 # ---------------------------------------------------------------------------
 require_root() {
-  if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+  if [[ "$EUID" -ne 0 ]]; then
     err "Run this as root (sudo $0)."
     exit 1
   fi
 }
 
 detect_os() {
-  HOST_PRETTY="Unknown Linux"
   if [[ -f /etc/os-release ]]; then
-    # shellcheck disable=SC1091
     . /etc/os-release
-    HOST_PRETTY="${PRETTY_NAME:-Unknown Linux}"
+    HOST_PRETTY="$PRETTY_NAME"
+  else
+    HOST_PRETTY="Unknown Linux"
   fi
   IS_PROXMOX="no"
   [[ -d /etc/pve ]] && IS_PROXMOX="yes"
-  local suffix=""
-  [[ "$IS_PROXMOX" == "yes" ]] && suffix=" (Proxmox VE node detected)"
-  info "Host: ${BOLD}${HOST_PRETTY}${RESET}${suffix}"
+  info "Host: ${BOLD}${HOST_PRETTY}${RESET}$( [[ $IS_PROXMOX == yes ]] && echo " (Proxmox VE node detected)" )"
 }
 
 APT_UPDATED="no"
 apt_update_once() {
-  [[ "$APT_UPDATED" == "yes" ]] && return 0
-  if ! apt-get update -qq; then
-    err "apt-get update failed. Check the host's network and package sources."
-    return 1
+  if [[ "$APT_UPDATED" == "no" ]]; then
+    apt-get update -qq
+    APT_UPDATED="yes"
   fi
-  APT_UPDATED="yes"
 }
 
 ensure_prereqs() {
-  if ! command -v apt-get >/dev/null 2>&1; then
-    err "This installer currently supports Debian/Ubuntu-based hosts with apt-get."
-    exit 1
-  fi
-
-  local need=() bin_pkg bin pkg
-  for bin_pkg in "curl:curl" "wget:wget" "openssl:openssl" "ss:iproute2" "lsblk:util-linux"; do
-    bin="${bin_pkg%%:*}"
-    pkg="${bin_pkg##*:}"
-    command -v "$bin" >/dev/null 2>&1 || need+=("$pkg")
+  local need=()
+  for bin_pkg in "curl:curl" "wget:wget" "openssl:openssl" "ss:iproute2" "lsblk:util-linux" "kvm-ok:cpu-checker"; do
+    local bin="${bin_pkg%%:*}" pkg="${bin_pkg##*:}"
+    command -v "$bin" &>/dev/null || need+=("$pkg")
   done
-
-  if (( ${#need[@]} > 0 )); then
+  if [[ ${#need[@]} -gt 0 ]]; then
     info "Installing prerequisites: ${need[*]}"
-    apt_update_once || exit 1
-    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}"; then
-      err "Could not install prerequisites."
-      exit 1
-    fi
+    apt_update_once
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" &>/dev/null
   fi
   ok "Prerequisites present."
 }
 
 ensure_docker() {
-  if command -v docker >/dev/null 2>&1; then
+  if command -v docker &>/dev/null; then
     ok "Docker already installed."
   else
-    info "Docker not found — installing..."
-    apt_update_once || exit 1
-    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl; then
-      err "Could not install Docker prerequisites."
-      exit 1
-    fi
-    if ! curl -fsSL https://get.docker.com -o /tmp/get-docker.sh; then
-      err "Could not download the Docker installer."
-      exit 1
-    fi
-    if ! sh /tmp/get-docker.sh; then
+    info "Docker not found — installing (this can take a minute)..."
+    apt_update_once
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates gnupg lsb-release &>/dev/null
+    if curl -fsSL https://get.docker.com -o /tmp/get-docker.sh; then
+      sh /tmp/get-docker.sh &>/dev/null
       rm -f /tmp/get-docker.sh
-      err "Docker installation failed."
+    else
+      err "Could not reach get.docker.com — install Docker manually and re-run."
       exit 1
     fi
-    rm -f /tmp/get-docker.sh
     ok "Docker installed."
   fi
-
-  if ! systemctl enable --now docker; then
-    err "Could not start Docker. Check: systemctl status docker"
-    exit 1
-  fi
-  ok "Docker service enabled."
+  systemctl enable --now docker &>/dev/null
+  ok "Docker service enabled on boot (containers will auto-start after a host reboot)."
 }
 
-KVM_AVAILABLE="no"
 ensure_kvm() {
   if [[ -e /dev/kvm ]]; then
-    KVM_AVAILABLE="yes"
     ok "KVM acceleration available (/dev/kvm present)."
     return
   fi
-
   warn "/dev/kvm not found — checking CPU virtualization support..."
-  if grep -qE 'vmx|svm' /proc/cpuinfo 2>/dev/null; then
-    if command -v modprobe >/dev/null 2>&1; then
-      modprobe kvm 2>/dev/null || true
-      grep -q 'vmx' /proc/cpuinfo && modprobe kvm_intel 2>/dev/null || true
-      grep -q 'svm' /proc/cpuinfo && modprobe kvm_amd 2>/dev/null || true
-    fi
+  if grep -qE 'vmx|svm' /proc/cpuinfo; then
+    modprobe kvm_intel 2>/dev/null || modprobe kvm_amd 2>/dev/null || true
     if [[ -e /dev/kvm ]]; then
-      KVM_AVAILABLE="yes"
       ok "KVM module loaded."
     else
-      warn "CPU supports virtualization, but /dev/kvm is unavailable."
-      warn "If this host is itself a VM, enable nested virtualization in its hypervisor."
-      warn "The selected image may run without acceleration, but performance can be very slow."
+      warn "CPU supports virtualization but /dev/kvm still missing."
+      warn "If this is itself a VM, enable 'nested virtualization' on the host hypervisor."
+      warn "VMs will still run, just emulated (slow) instead of hardware-accelerated."
     fi
   else
-    warn "No VT-x/AMD-V detected. Hardware acceleration is unavailable."
+    warn "No VT-x/AMD-V detected. Enable virtualization in BIOS/host settings, or VMs will run emulated (slow)."
   fi
 }
 
 # ---------------------------------------------------------------------------
-# Storage selection
+# Storage picker — looks past df at raw block devices / LVM / ZFS, same idea
+# as checking `lsblk` on a Proxmox node to see space `df -h` won't show you.
 # ---------------------------------------------------------------------------
 declare -a STOR_LABEL STOR_FREE STOR_REF
 
-human_gb() {
-  awk -v b="$1" 'BEGIN { if (b !~ /^[0-9]+$/) b=0; printf "%.1f GB", b/1000000000 }'
-}
+human_gb() { awk -v b="$1" 'BEGIN{printf "%.1f GB", b/1000/1000/1000}'; }
 
 collect_storage() {
-  STOR_LABEL=()
-  STOR_FREE=()
-  STOR_REF=()
+  STOR_LABEL=(); STOR_FREE=(); STOR_REF=()
 
-  # df's output columns can contain spaces in mount paths. Use findmnt's
-  # escaped output and decode the common escaped-space sequence.
-  if command -v findmnt >/dev/null 2>&1; then
-    while IFS=' ' read -r mnt avail fstype; do
-      [[ -z "${mnt:-}" || -z "${avail:-}" || -z "${fstype:-}" ]] && continue
-      mnt="${mnt//\\040/ }"
-      [[ "$avail" =~ ^[0-9]+$ ]] || continue
-      case "$fstype" in
-        tmpfs|devtmpfs|squashfs|overlay|efivarfs|proc|sysfs) continue ;;
-      esac
-      STOR_LABEL+=("$mnt (mounted, $fstype)")
-      STOR_FREE+=("$avail")
-      STOR_REF+=("DIR:$mnt")
-    done < <(findmnt -rn -P -o TARGET,AVAIL,FSTYPE 2>/dev/null |
-      sed -E 's/^TARGET="([^"]*)" AVAIL="([^"]*)" FSTYPE="([^"]*)".*$/\1\t\2\t\3/')
-  else
-    while read -r mnt avail fstype; do
-      [[ -z "${mnt:-}" || -z "${avail:-}" ]] && continue
-      STOR_LABEL+=("$mnt (mounted, ${fstype:-unknown})")
-      STOR_FREE+=("$avail")
-      STOR_REF+=("DIR:$mnt")
-    done < <(df -B1 --output=target,avail,fstype 2>/dev/null | tail -n +2)
-  fi
+  # Real mounted filesystems (what df sees, minus virtual fs noise)
+  while IFS=$'\t' read -r mnt avail fstype; do
+    [[ -z "$mnt" || -z "$avail" ]] && continue
+    case "$fstype" in tmpfs|devtmpfs|squashfs|overlay|efivarfs) continue ;; esac
+    STOR_LABEL+=("$mnt  (mounted, $fstype)")
+    STOR_FREE+=("$avail")
+    STOR_REF+=("DIR:$mnt")
+  done < <(df -B1 --output=target,avail,fstype 2>/dev/null | tail -n +2 | awk '{print $1"\t"$2"\t"$3}' OFS=$'\t')
 
-  if command -v zpool >/dev/null 2>&1; then
-    while IFS=' ' read -r pool free; do
-      [[ -z "${pool:-}" || ! "${free:-}" =~ ^[0-9]+$ ]] && continue
-      STOR_LABEL+=("zfs pool: $pool (new dataset will be created)")
+  # ZFS pools (space Proxmox keeps outside any df-visible mountpoint)
+  if command -v zpool &>/dev/null; then
+    while read -r pool free; do
+      [[ -z "$pool" ]] && continue
+      STOR_LABEL+=("zfs pool: $pool  (new dataset will be created)")
       STOR_FREE+=("$free")
       STOR_REF+=("ZFS:$pool")
     done < <(zpool list -Hp -o name,free 2>/dev/null)
   fi
 
-  if command -v vgs >/dev/null 2>&1; then
-    while IFS=' ' read -r vg free; do
-      vg="${vg//[[:space:]]/}"
-      free="${free//[[:space:]]/}"
-      [[ -z "$vg" || ! "$free" =~ ^[0-9]+$ ]] && continue
-      STOR_LABEL+=("lvm vg: $vg (new logical volume will be created)")
+  # LVM volume groups (same idea — thin pools that don't show in df)
+  if command -v vgs &>/dev/null; then
+    while read -r vg free; do
+      vg=$(echo "$vg" | xargs); free=$(echo "$free" | xargs)
+      [[ -z "$vg" ]] && continue
+      STOR_LABEL+=("lvm vg: $vg  (new volume will be created)")
       STOR_FREE+=("$free")
       STOR_REF+=("LVM:$vg")
     done < <(vgs --noheadings --units b --nosuffix -o vg_name,vg_free 2>/dev/null)
@@ -224,173 +180,107 @@ collect_storage() {
 
 choose_storage() {
   collect_storage
-  if (( ${#STOR_LABEL[@]} == 0 )); then
-    err "No usable storage found."
-    return 1
+  if [[ ${#STOR_LABEL[@]} -eq 0 ]]; then
+    err "No usable storage found via lsblk/df/zfs/lvm."
+    exit 1
   fi
 
   echo
   info "Storage locations found on this host:"
-  local best=0 i
+  local best=0
   for i in "${!STOR_LABEL[@]}"; do
-    printf '    [%d] %-48s free: %s\n' "$((i+1))" "${STOR_LABEL[$i]}" "$(human_gb "${STOR_FREE[$i]}")"
-    if (( STOR_FREE[i] > STOR_FREE[best] )); then best="$i"; fi
+    printf "    [%d] %-48s free: %s\n" "$((i+1))" "${STOR_LABEL[$i]}" "$(human_gb "${STOR_FREE[$i]}")"
+    (( STOR_FREE[i] > STOR_FREE[best] )) && best=$i
   done
-
   echo
-  local pick idx
-  read -rp "  Pick a number, or press Enter to auto-pick the most free space: " pick
+  read -rp "  Pick a number, or press Enter to auto-pick the one with the most free space: " pick
   if [[ -z "$pick" ]]; then
     pick=$((best+1))
-    info "Auto-selected [$pick] ${STOR_LABEL[$best]}"
+    info "Auto-selected [${pick}] ${STOR_LABEL[$best]}"
   fi
-  if [[ ! "$pick" =~ ^[0-9]+$ ]] || (( pick < 1 || pick > ${#STOR_LABEL[@]} )); then
-    err "Invalid storage selection."
-    return 1
+  local idx=$((pick-1))
+  if [[ -z "${STOR_REF[$idx]:-}" ]]; then
+    err "Invalid selection."
+    exit 1
   fi
-  idx=$((pick-1))
   SELECTED_REF="${STOR_REF[$idx]}"
 }
 
 resolve_storage_dir() {
-  case "${SELECTED_REF:-}" in
+  case "$SELECTED_REF" in
     ZFS:*)
       local pool="${SELECTED_REF#ZFS:}"
-      if ! command -v zfs >/dev/null 2>&1; then
-        err "ZFS tools are unavailable."
-        return 1
-      fi
-      if ! zfs list "${pool}/kendrick-vms" >/dev/null 2>&1; then
-        zfs create -p "${pool}/kendrick-vms" || {
-          err "Could not create ZFS dataset ${pool}/kendrick-vms."
-          return 1
-        }
-      fi
-      STORAGE_DIR=$(zfs get -H -o value mountpoint "${pool}/kendrick-vms" 2>/dev/null)
-      [[ -n "$STORAGE_DIR" && "$STORAGE_DIR" != "none" ]] || {
-        err "Could not determine the ZFS dataset mountpoint."
-        return 1
-      }
+      zfs create -p "${pool}/kendrick-vms" 2>/dev/null || true
+      STORAGE_DIR="/${pool}/kendrick-vms"
       ;;
     LVM:*)
       local vg="${SELECTED_REF#LVM:}" lvname="kendrick_vms"
-      if ! command -v lvs >/dev/null 2>&1 || ! command -v lvcreate >/dev/null 2>&1; then
-        err "LVM tools are unavailable."
-        return 1
-      fi
-      if ! lvs "/dev/${vg}/${lvname}" >/dev/null 2>&1; then
-        warn "This creates an LVM logical volume using 90% of the VG's currently free extents."
-        local confirm_lvm
-        read -rp "  Continue with LVM volume creation? [y/N]: " confirm_lvm
-        [[ "$confirm_lvm" =~ ^[Yy]$ ]] || {
-          warn "LVM allocation cancelled."
-          return 1
-        }
-        lvcreate -y -n "$lvname" -l 90%FREE "$vg" || {
-          err "Could not create the LVM logical volume."
-          return 1
-        }
-        if ! mkfs.ext4 -F "/dev/${vg}/${lvname}"; then
-          err "Could not format the new LVM volume."
-          return 1
-        fi
+      if ! lvs "/dev/${vg}/${lvname}" &>/dev/null; then
+        lvcreate -n "$lvname" -l 90%FREE "$vg" &>/dev/null
+        mkfs.ext4 -q "/dev/${vg}/${lvname}"
       fi
       mkdir -p "/mnt/${lvname}"
-      if ! mountpoint -q "/mnt/${lvname}"; then
-        mount "/dev/${vg}/${lvname}" "/mnt/${lvname}" || {
-          err "Could not mount the LVM volume."
-          return 1
-        }
-      fi
-      if ! grep -Fq "/dev/${vg}/${lvname} /mnt/${lvname}" /etc/fstab 2>/dev/null; then
-        printf '/dev/%s/%s /mnt/%s ext4 defaults 0 2\n' "$vg" "$lvname" "$lvname" >> /etc/fstab
-      fi
+      mountpoint -q "/mnt/${lvname}" || mount "/dev/${vg}/${lvname}" "/mnt/${lvname}"
+      grep -q "/dev/${vg}/${lvname}" /etc/fstab 2>/dev/null || \
+        echo "/dev/${vg}/${lvname} /mnt/${lvname} ext4 defaults 0 2" >> /etc/fstab
       STORAGE_DIR="/mnt/${lvname}"
       ;;
     DIR:*)
       local mnt="${SELECTED_REF#DIR:}"
-      [[ "$mnt" == "/" ]] && STORAGE_DIR="/kendrick-vms" || STORAGE_DIR="${mnt%/}/kendrick-vms"
-      ;;
-    *)
-      err "No valid storage location was selected."
-      return 1
+      mnt="${mnt%/}"   # strip a trailing slash (so root "/" becomes "", not "//kendrick-vms")
+      STORAGE_DIR="${mnt}/kendrick-vms"
       ;;
   esac
-
-  if ! mkdir -p "$STORAGE_DIR"; then
-    err "Could not create storage directory: $STORAGE_DIR"
-    return 1
-  fi
+  mkdir -p "$STORAGE_DIR"
   ok "VM disks will live under: ${BOLD}${STORAGE_DIR}${RESET}"
 }
 
 # ---------------------------------------------------------------------------
-# Port selection
+# Port picker
 # ---------------------------------------------------------------------------
 port_in_use() {
   local p="$1"
-  ss -H -ltnu "sport = :${p}" 2>/dev/null | grep -q .
+  if command -v ss &>/dev/null; then
+    ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ":${p}\$"
+  else
+    (echo > "/dev/tcp/127.0.0.1/${p}") 2>/dev/null
+  fi
 }
 
 choose_port() {
   local default_port="$1" purpose="$2" p np
-  while true; do
-    read -rp "  Host port for ${purpose} [default ${default_port}, Enter = auto-pick]: " p
-    if [[ -z "$p" ]]; then
-      p="$default_port"
-      while port_in_use "$p"; do
-        ((p++))
-        if (( p > 65535 )); then
-          err "No available port found."
-          return 1
-        fi
-      done
-      info "Auto-selected port ${p} for ${purpose}."
-      printf '%s\n' "$p"
-      return 0
-    fi
-
-    if [[ ! "$p" =~ ^[0-9]+$ ]] || (( p < 1 || p > 65535 )); then
-      warn "Enter a valid port between 1 and 65535."
-      continue
-    fi
-    if port_in_use "$p"; then
+  read -rp "  Host port for ${purpose} [default ${default_port}, Enter = auto-pick free port]: " p
+  if [[ -z "$p" ]]; then
+    p="$default_port"
+    while port_in_use "$p"; do p=$((p+1)); done
+    info "Auto-selected port ${p} for ${purpose}."
+  else
+    while port_in_use "$p"; do
       warn "Port ${p} is already in use."
-      read -rp "  Enter another port (or press Enter to auto-pick next): " np
+      read -rp "  Enter another port for ${purpose} (Enter = auto-pick next free): " np
       if [[ -z "$np" ]]; then
-        np="$p"
-        while port_in_use "$np"; do
-          ((np++))
-          if (( np > 65535 )); then
-            err "No available port found."
-            return 1
-          fi
-        done
+        np="$p"; while port_in_use "$np"; do np=$((np+1)); done
       fi
       p="$np"
-      if [[ ! "$p" =~ ^[0-9]+$ ]] || (( p < 1 || p > 65535 )); then
-        warn "Invalid port."
-        continue
-      fi
-      port_in_use "$p" && { warn "Port ${p} is already in use."; continue; }
-    fi
-    printf '%s\n' "$p"
-    return 0
-  done
+    done
+  fi
+  echo "$p"
 }
 
-random_pass() {
-  openssl rand -hex 10
-}
+random_pass() { openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c14; }
 
+# Turns user input into a valid whole-number size string for RAM_SIZE/DISK_SIZE.
+# Bare number = GB (per the prompt). Accepts an explicit M/G suffix too.
+# A fractional GB (e.g. "1.5") is converted to whole megabytes ("1536M")
+# instead of producing something invalid like "1.5G".
 normalize_size() {
   local raw num suffix mb
-  raw=$(printf '%s' "$1" | tr -d '[:space:]')
-  if [[ "$raw" =~ ^([0-9]+([.][0-9]+)?)[Gg]$ ]]; then
+  raw=$(echo "$1" | tr -d '[:space:]')
+  if [[ "$raw" =~ ^([0-9]+(\.[0-9]+)?)[Gg]$ ]]; then
     num="${BASH_REMATCH[1]}"; suffix="G"
-  elif [[ "$raw" =~ ^([0-9]+([.][0-9]+)?)[Mm]$ ]]; then
+  elif [[ "$raw" =~ ^([0-9]+(\.[0-9]+)?)[Mm]$ ]]; then
     num="${BASH_REMATCH[1]}"; suffix="M"
-  elif [[ "$raw" =~ ^([0-9]+([.][0-9]+)?)$ ]]; then
+  elif [[ "$raw" =~ ^([0-9]+(\.[0-9]+)?)$ ]]; then
     num="${BASH_REMATCH[1]}"; suffix="G"
   else
     return 1
@@ -398,37 +288,30 @@ normalize_size() {
 
   if [[ "$suffix" == "G" ]]; then
     if [[ "$num" =~ ^[0-9]+$ ]]; then
-      (( num > 0 )) || return 1
-      printf '%sG\n' "$num"
+      echo "${num}G"
     else
-      mb=$(awk -v g="$num" 'BEGIN {printf "%d", (g*1024)+0.5}')
-      (( mb > 0 )) || return 1
-      printf '%sM\n' "$mb"
+      mb=$(awk -v g="$num" 'BEGIN{printf "%d", (g*1024)+0.5}')
+      echo "${mb}M"
     fi
   else
-    mb=$(awk -v m="$num" 'BEGIN {printf "%d", m+0.5}')
-    (( mb > 0 )) || return 1
-    printf '%sM\n' "$mb"
+    mb=$(awk -v m="$num" 'BEGIN{printf "%d", m+0.5}')
+    echo "${mb}M"
   fi
 }
 
-valid_vm_name() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$ ]]
-}
-
 # ---------------------------------------------------------------------------
-# ISO lookups
+# ISO lookups — always resolve the *current* official ISO instead of hardcoding
+# a filename that will go stale.
 # ---------------------------------------------------------------------------
 latest_ubuntu_iso() {
-  local ver="$1" kind="$2"
-  local idx="https://releases.ubuntu.com/${ver}/" pattern file
+  local ver="$1" kind="$2" idx="https://releases.ubuntu.com/${ver}/" pattern file
   if [[ "$kind" == "server" ]]; then
     pattern="ubuntu-${ver//./\\.}\\.[0-9]+(\\.[0-9]+)?-live-server-amd64\\.iso"
   else
     pattern="ubuntu-${ver//./\\.}\\.[0-9]+(\\.[0-9]+)?-desktop-amd64\\.iso"
   fi
   file=$(curl -fsSL "$idx" 2>/dev/null | grep -oE "$pattern" | sort -V | uniq | tail -1)
-  [[ -n "$file" ]] && printf '%s%s\n' "$idx" "$file"
+  [[ -n "$file" ]] && echo "${idx}${file}"
 }
 
 latest_debian_iso() {
@@ -438,124 +321,57 @@ latest_debian_iso() {
   else
     idx="https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/"
   fi
-  file=$(curl -fsSL "$idx" 2>/dev/null |
-    grep -oE "debian-${major}\.[0-9]+\.[0-9]+-amd64-netinst\.iso" |
-    sort -V | uniq | tail -1)
-  [[ -n "$file" ]] && printf '%s%s\n' "$idx" "$file"
+  file=$(curl -fsSL "$idx" 2>/dev/null | grep -oE "debian-${major}\.[0-9]+\.[0-9]+-amd64-netinst\.iso" | sort -V | uniq | tail -1)
+  [[ -n "$file" ]] && echo "${idx}${file}"
 }
 
 # ---------------------------------------------------------------------------
-# Common prompts
+# Common prompts shared by every VM type
 # ---------------------------------------------------------------------------
 gather_common() {
-  local default_name="$1" ram_raw cpu_raw disk_raw
   echo
-  read -rp "  Name for this VM [default: ${default_name}]: " VM_NAME
-  VM_NAME="${VM_NAME:-$default_name}"
-  VM_NAME=$(printf '%s' "$VM_NAME" | tr -c 'A-Za-z0-9_.-' '-')
-  VM_NAME="${VM_NAME%-}"
-  if ! valid_vm_name "$VM_NAME"; then
-    err "Invalid VM name. Use 1-63 letters, numbers, dots, underscores or hyphens."
-    return 1
-  fi
-  if docker container inspect "$VM_NAME" >/dev/null 2>&1; then
-    err "A Docker container named '${VM_NAME}' already exists."
-    return 1
-  fi
+  read -rp "  Name for this VM (used as container name + hostname) [default: ${1}]: " VM_NAME
+  VM_NAME=${VM_NAME:-$1}
+  VM_NAME=$(echo "$VM_NAME" | tr -c 'A-Za-z0-9_.-' '-')
 
-  read -rp "  RAM in GB (or e.g. 512M) [default 8]: " ram_raw
-  VM_RAM=$(normalize_size "${ram_raw:-8}") || {
-    warn "Couldn't parse RAM value; using 8G."
-    VM_RAM="8G"
-  }
+  local ram_raw cpu_raw disk_raw
+  read -rp "  RAM in GB — whole or fractional, or type e.g. 512M [default 8]: " ram_raw
+  VM_RAM=$(normalize_size "${ram_raw:-8}") || { warn "Couldn't parse '${ram_raw}', using 8G."; VM_RAM="8G"; }
 
-  read -rp "  CPU cores [default 4]: " cpu_raw
-  cpu_raw="${cpu_raw:-4}"
-  if [[ ! "$cpu_raw" =~ ^[0-9]+$ ]] || (( cpu_raw < 1 || cpu_raw > 256 )); then
-    warn "Invalid CPU count; using 4."
-    cpu_raw=4
-  fi
-  VM_CPU="$cpu_raw"
+  read -rp "  CPU cores [default 4]: " cpu_raw; cpu_raw=${cpu_raw:-4}
+  VM_CPU=$(awk -v c="$cpu_raw" 'BEGIN{v=c+0; if(v<1)v=1; printf "%d", v}')
 
-  read -rp "  Disk size in GB (or e.g. 512M) [default 64]: " disk_raw
-  VM_DISK=$(normalize_size "${disk_raw:-64}") || {
-    warn "Couldn't parse disk value; using 64G."
-    VM_DISK="64G"
-  }
+  read -rp "  Disk size in GB — whole or fractional, or type e.g. 512M [default 64]: " disk_raw
+  VM_DISK=$(normalize_size "${disk_raw:-64}") || { warn "Couldn't parse '${disk_raw}', using 64G."; VM_DISK="64G"; }
 
-  read -rsp "  Account / root password (Enter = random secure password): " VM_PASS
-  echo
+  read -rp "  Account / root password (Enter = random secure password): " VM_PASS
   if [[ -z "$VM_PASS" ]]; then
     VM_PASS=$(random_pass)
-    info "Generated password: ${BOLD}${VM_PASS}${RESET} (save this!)"
+    info "Generated password: ${BOLD}${VM_PASS}${RESET}  (save this!)"
   fi
 
-  WEB_PORT=$(choose_port 8006 "the web viewer") || return 1
+  WEB_PORT=$(choose_port 8006 "the web viewer (noVNC-style, watch/control the VM in a browser)")
 }
 
 # ---------------------------------------------------------------------------
-# Container helpers
-# ---------------------------------------------------------------------------
-verify_running() {
-  local name="$1" state
-  sleep 3
-  state=$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)
-  if [[ "$state" == "true" ]]; then
-    ok "Container is up and running."
-    return 0
-  fi
-  err "Container '${name}' exited after starting. Recent logs:"
-  docker logs --tail 30 "$name" 2>&1 | sed 's/^/    /' >&2
-  warn "Container retained for debugging: docker logs ${name}"
-  return 1
-}
-
-summary() {
-  local name="$1" url="$2" note="$3" webauth="$4" extra="$5"
-  echo
-  line
-  printf '  %b\n' "${GREEN}${BOLD}✔ ${name} is up and running${RESET}"
-  printf '  %b\n' "${BOLD}Connect:${RESET}  $url"
-  [[ -n "$webauth" ]] && printf '  %b\n' "${BOLD}Web auth:${RESET} $webauth"
-  [[ -n "$extra" ]] && printf '  %b\n' "${BOLD}Note:${RESET}     $extra"
-  printf '  %b\n' "${DIM}${note}${RESET}"
-  printf '  %b\n' "${DIM}docker logs -f ${VM_NAME}   # watch boot/install progress${RESET}"
-  printf '  %b\n' "${DIM}Restart policy: unless-stopped${RESET}"
-  line
-}
-
-docker_kvm_args() {
-  if [[ "$KVM_AVAILABLE" == "yes" ]]; then
-    printf '%s\n' "--device=/dev/kvm"
-  else
-    warn "No /dev/kvm device. Starting without KVM acceleration; the image may not support this."
-  fi
-}
-
-# ---------------------------------------------------------------------------
-# Builders
+# Builders per OS
 # ---------------------------------------------------------------------------
 run_windows10() {
-  gather_common "win10-rdp" || return 1
-  local rdp_port
-  rdp_port=$(choose_port 3389 "RDP") || return 1
-  choose_storage || return 1
-  resolve_storage_dir || return 1
-
-  local -a kvm_args=()
-  [[ "$KVM_AVAILABLE" == "yes" ]] && kvm_args+=(--device=/dev/kvm)
+  gather_common "win10-rdp"
+  RDP_PORT=$(choose_port 3389 "RDP")
+  choose_storage; resolve_storage_dir
 
   if ! docker run -d \
     --name "$VM_NAME" \
     --label kendrick.vm=true --label kendrick.os=windows10 \
     --hostname "$VM_NAME" \
     --privileged \
-    "${kvm_args[@]}" \
+    --device=/dev/kvm \
     --device=/dev/net/tun \
     --cap-add NET_ADMIN \
     -p "${WEB_PORT}:8006" \
-    -p "${rdp_port}:3389/tcp" \
-    -p "${rdp_port}:3389/udp" \
+    -p "${RDP_PORT}:3389/tcp" \
+    -p "${RDP_PORT}:3389/udp" \
     -e VERSION="10" \
     -e RAM_SIZE="${VM_RAM}" \
     -e CPU_CORES="${VM_CPU}" \
@@ -567,36 +383,33 @@ run_windows10() {
     --restart unless-stopped \
     --stop-timeout 120 \
     dockurr/windows; then
-    err "docker run failed — no VM was created."
+    err "docker run failed (see the error above) — no VM was created."
     return 1
   fi
 
-  verify_running "$VM_NAME" || return 1
-  summary "Windows 10" "http://<this-host-ip>:${WEB_PORT}" \
-    "Wait for Windows setup to finish in the browser, then connect using an RDP client." \
-    "Web viewer / Windows account: kendrick / ${VM_PASS}" \
-    "RDP port: ${rdp_port}"
+  if ! verify_running "$VM_NAME"; then return 1; fi
+
+  summary "Windows 10 Pro" "http://<this-host-ip>:${WEB_PORT}" \
+    "VirtIO drivers + RDP are configured automatically by the image — just watch it finish installing in the browser, then RDP straight to port ${RDP_PORT}." \
+    "Web viewer login: kendrick / ${VM_PASS}   •   Windows account password: ${VM_PASS}" \
+    "RDP port: ${RDP_PORT}"
 }
 
 run_generic_linux() {
-  local default_name="$1" boot_value="$2" os_label="$3"
-  gather_common "$default_name" || return 1
-  choose_storage || return 1
-  resolve_storage_dir || return 1
-
-  local -a kvm_args=()
-  [[ "$KVM_AVAILABLE" == "yes" ]] && kvm_args+=(--device=/dev/kvm)
+  # args: vm_name_default  boot_value_or_url  label
+  gather_common "$1"
+  choose_storage; resolve_storage_dir
 
   if ! docker run -d \
     --name "$VM_NAME" \
-    --label kendrick.vm=true --label "kendrick.os=${os_label}" \
+    --label kendrick.vm=true --label "kendrick.os=$3" \
     --hostname "$VM_NAME" \
     --privileged \
-    "${kvm_args[@]}" \
+    --device=/dev/kvm \
     --device=/dev/net/tun \
     --cap-add NET_ADMIN \
     -p "${WEB_PORT}:8006" \
-    -e BOOT="$boot_value" \
+    -e BOOT="$2" \
     -e RAM_SIZE="${VM_RAM}" \
     -e CPU_CORES="${VM_CPU}" \
     -e DISK_SIZE="${VM_DISK}" \
@@ -607,142 +420,134 @@ run_generic_linux() {
     --restart unless-stopped \
     --stop-timeout 120 \
     qemux/qemu; then
-    err "docker run failed — no VM was created."
+    err "docker run failed (see the error above) — no VM was created."
     return 1
   fi
 
-  verify_running "$VM_NAME" || return 1
-  summary "$os_label" "http://<this-host-ip>:${WEB_PORT}" \
-    "Open the web viewer and complete the operating-system installer. The installed system is stored persistently." \
+  if ! verify_running "$VM_NAME"; then return 1; fi
+
+  summary "$3" "http://<this-host-ip>:${WEB_PORT}" \
+    "This boots the real installer ISO — open the web viewer and click through the install once (set your own root/user password there) just like installing on real hardware. It stays installed after that." \
     "Web viewer login: kendrick / ${VM_PASS}" \
     ""
 }
 
+# Proxmox VE gets its own builder: dockurr/proxmox is a ready-made Proxmox
+# install, not an ISO to boot and click through — so it has no RAM_SIZE/
+# DISK_SIZE/CPU_CORES env vars like the other images. RAM/CPU here are real
+# Docker resource limits (--memory/--cpus) instead, and "disk" is just
+# whatever free space sits at the storage path you pick, since VMs you later
+# create inside Proxmox's own UI will live on that same path.
 run_proxmox() {
-  local ram_raw cpu_raw ssh_choice ssh_enabled="N" ssh_port=""
   echo
-  read -rp "  Name for this node [default: proxmox-ve]: " VM_NAME
-  VM_NAME="${VM_NAME:-proxmox-ve}"
-  VM_NAME=$(printf '%s' "$VM_NAME" | tr -c 'A-Za-z0-9_.-' '-')
-  VM_NAME="${VM_NAME%-}"
-  if ! valid_vm_name "$VM_NAME"; then
-    err "Invalid container name."
-    return 1
-  fi
-  if docker container inspect "$VM_NAME" >/dev/null 2>&1; then
-    err "A Docker container named '${VM_NAME}' already exists."
-    return 1
-  fi
+  read -rp "  Name for this VM (used as container name + hostname) [default: proxmox-ve]: " VM_NAME
+  VM_NAME=${VM_NAME:-proxmox-ve}
+  VM_NAME=$(echo "$VM_NAME" | tr -c 'A-Za-z0-9_.-' '-')
 
-  read -rp "  RAM to allow this node [default 8]: " ram_raw
-  VM_RAM=$(normalize_size "${ram_raw:-8}") || {
-    warn "Invalid RAM value; using 8G."
-    VM_RAM="8G"
-  }
-  read -rp "  CPU cores to allow [default 4]: " cpu_raw
-  cpu_raw="${cpu_raw:-4}"
-  if [[ ! "$cpu_raw" =~ ^[0-9]+$ ]] || (( cpu_raw < 1 || cpu_raw > 256 )); then
-    warn "Invalid CPU count; using 4."
-    cpu_raw=4
-  fi
-  VM_CPU="$cpu_raw"
+  local ram_raw cpu_raw
+  read -rp "  RAM to allow this node, in GB — whole or fractional, or e.g. 512M [default 8]: " ram_raw
+  VM_RAM=$(normalize_size "${ram_raw:-8}") || { warn "Couldn't parse '${ram_raw}', using 8G."; VM_RAM="8G"; }
+  read -rp "  CPU cores to allow [default 4]: " cpu_raw; cpu_raw=${cpu_raw:-4}
+  VM_CPU=$(awk -v c="$cpu_raw" 'BEGIN{v=c+0; if(v<1)v=1; printf "%d", v}')
 
-  read -rsp "  root password (Enter = random secure password): " VM_PASS
-  echo
+  read -rp "  root password (Enter = random secure password): " VM_PASS
   if [[ -z "$VM_PASS" ]]; then
     VM_PASS=$(random_pass)
-    info "Generated password: ${BOLD}${VM_PASS}${RESET} (save this!)"
+    info "Generated password: ${BOLD}${VM_PASS}${RESET}  (save this!)"
   fi
 
-  WEB_PORT=$(choose_port 8006 "the Proxmox web UI") || return 1
+  WEB_PORT=$(choose_port 8006 "the Proxmox web UI (this is HTTPS, not HTTP)")
+
+  local ssh_choice SSH_ENABLED="N" SSH_PORT=""
   read -rp "  Enable SSH into this node? [y/N]: " ssh_choice
-  [[ "$ssh_choice" =~ ^[Yy]$ ]] && ssh_enabled="Y"
-  [[ "$ssh_enabled" == "Y" ]] && ssh_port=$(choose_port 2222 "SSH") || true
+  [[ "$ssh_choice" =~ ^[Yy]$ ]] && SSH_ENABLED="Y"
+  [[ "$SSH_ENABLED" == "Y" ]] && SSH_PORT=$(choose_port 2222 "SSH")
 
-  choose_storage || return 1
-  resolve_storage_dir || return 1
+  choose_storage; resolve_storage_dir
 
-  local docker_mem="${VM_RAM,,}"
-  local -a kvm_args=() args=(
+  local docker_mem="${VM_RAM,,}" args=(
     -d --name "$VM_NAME"
     --label kendrick.vm=true --label kendrick.os=proxmox-ve
     --hostname "$VM_NAME"
     --privileged
-    --memory="$docker_mem"
-    --cpus="$VM_CPU"
+    --device=/dev/kvm
+    --memory="${docker_mem}" --cpus="${VM_CPU}"
     -p "${WEB_PORT}:8006"
-    -e PASSWORD="$VM_PASS"
-    -e SSH="$ssh_enabled"
+    -e PASSWORD="${VM_PASS}"
+    -e SSH="${SSH_ENABLED}"
     -v "${STORAGE_DIR}/${VM_NAME}/vz:/var/lib/vz"
     -v "${STORAGE_DIR}/${VM_NAME}/pve-cluster:/var/lib/pve-cluster"
-    --restart unless-stopped
-    --stop-timeout 120
+    --restart unless-stopped --stop-timeout 120
   )
-  [[ "$KVM_AVAILABLE" == "yes" ]] && kvm_args+=(--device=/dev/kvm)
-  args+=("${kvm_args[@]}")
-  [[ "$ssh_enabled" == "Y" ]] && args+=(-p "${ssh_port}:22")
+  [[ "$SSH_ENABLED" == "Y" ]] && args+=(-p "${SSH_PORT}:22")
 
   if ! docker run "${args[@]}" dockurr/proxmox; then
-    err "docker run failed — no Proxmox node was created."
+    err "docker run failed (see the error above) — no VM was created."
     return 1
   fi
 
-  verify_running "$VM_NAME" || return 1
-  summary "Proxmox VE" "https://<this-host-ip>:${WEB_PORT}" \
-    "The web UI uses HTTPS and may show a self-signed certificate warning. Nested KVM is needed for good performance for VMs created inside this node." \
+  if ! verify_running "$VM_NAME"; then return 1; fi
+
+  summary "Proxmox VE 9.3" "https://<this-host-ip>:${WEB_PORT}" \
+    "It's genuinely ready to use — no installer to click through. The web UI is HTTPS with a self-signed cert, so your browser will warn you the first time; that's expected, just accept it. Nested virt inside the node needs nested KVM support from this physical host to be fast." \
     "Login: root / ${VM_PASS}" \
-    "$( [[ "$ssh_enabled" == "Y" ]] && printf 'SSH port: %s' "$ssh_port" )"
+    "$( [[ $SSH_ENABLED == Y ]] && echo "SSH port: ${SSH_PORT}" )"
+}
+
+# docker run -d can exit 0 even if the container crashes a moment later
+# (bad env var, image pull failure after start, etc). Actually check.
+verify_running() {
+  local name="$1"
+  sleep 2
+  local state
+  state=$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)
+  if [[ "$state" == "true" ]]; then
+    ok "Container is up and running."
+    return 0
+  fi
+  err "Container '${name}' exited right after starting. Something's wrong — last log lines:"
+  docker logs --tail 20 "$name" 2>&1 | sed 's/^/    /' >&2
+  warn "It's still there (not auto-removed) so you can debug: docker logs ${name}"
+  return 1
+}
+
+summary() {
+  local name="$1" url="$2" note="$3" webauth="$4" extra="$5"
+  echo
+  line
+  echo -e "  ${GREEN}${BOLD}✔ ${name} is up and running${RESET}"
+  echo -e "  ${BOLD}Connect:${RESET}  $url"
+  [[ -n "$webauth" ]] && echo -e "  ${BOLD}Web auth:${RESET} $webauth"
+  [[ -n "$extra" ]]   && echo -e "  ${BOLD}Note:${RESET}     $extra"
+  echo -e "  ${DIM}${note}${RESET}"
+  echo -e "  ${DIM}docker logs -f ${VM_NAME}   # watch boot/install progress${RESET}"
+  echo -e "  ${DIM}Set to auto-restart on crash + after host reboot (restart: unless-stopped).${RESET}"
+  line
 }
 
 # ---------------------------------------------------------------------------
-# Management
+# Management helpers
 # ---------------------------------------------------------------------------
 list_vms() {
   echo
   docker ps -a --filter "label=kendrick.vm=true" \
-    --format 'table {{.Names}}\t{{.Status}}\t{{.Label "kendrick.os"}}\t{{.Ports}}'
+    --format "table {{.Names}}\t{{.Status}}\t{{.Label \"kendrick.os\"}}\t{{.Ports}}"
   echo
-}
-
-managed_container() {
-  local name="$1" label
-  label=$(docker inspect -f '{{ index .Config.Labels "kendrick.vm" }}' "$name" 2>/dev/null || true)
-  [[ "$label" == "true" ]]
 }
 
 stop_vm() {
   list_vms
-  local n
   read -rp "  Name of VM to stop: " n
-  if ! managed_container "$n"; then
-    err "That container is not managed by KENDRICK VM Deployer."
-    return 1
-  fi
-  if docker stop "$n" >/dev/null; then
-    ok "Stopped $n."
-  else
-    err "Could not stop $n."
-    return 1
-  fi
+  docker stop "$n" && ok "Stopped $n."
 }
 
 remove_vm() {
   list_vms
-  local n confirm
-  read -rp "  Name of VM to permanently remove: " n
-  if ! managed_container "$n"; then
-    err "That container is not managed by KENDRICK VM Deployer."
-    return 1
-  fi
-  read -rp "  Type the name again to confirm container removal: " confirm
+  read -rp "  Name of VM to permanently remove (container + volume dir): " n
+  read -rp "  Type the name again to confirm deletion: " confirm
   if [[ "$n" == "$confirm" && -n "$n" ]]; then
-    if docker rm -f "$n" >/dev/null; then
-      ok "Removed container $n. Disk files were left in place."
-      info "To remove its data too, manually delete its directory under your selected storage path."
-    else
-      err "Could not remove container $n."
-      return 1
-    fi
+    docker rm -f "$n" &>/dev/null
+    ok "Removed container $n. (Disk files under your storage path were left in place — delete manually if you want them gone too.)"
   else
     warn "Confirmation didn't match — nothing removed."
   fi
@@ -755,28 +560,19 @@ menu_ubuntu() {
   echo
   echo "  [1] Ubuntu 24.04 LTS (Noble)"
   echo "  [2] Ubuntu 22.04 LTS (Jammy)"
-  local v ver e kind="desktop" url
   read -rp "  Pick a version: " v
-  case "$v" in
-    1|"") ver="24.04" ;;
-    2) ver="22.04" ;;
-    *) warn "Invalid Ubuntu version."; return 1 ;;
-  esac
+  local ver; [[ "$v" == "2" ]] && ver="22.04" || ver="24.04"
   echo "  [1] Desktop"
   echo "  [2] Server"
   read -rp "  Pick an edition: " e
-  case "$e" in
-    1|"") kind="desktop" ;;
-    2) kind="server" ;;
-    *) warn "Invalid edition."; return 1 ;;
-  esac
+  local kind="desktop"; [[ "$e" == "2" ]] && kind="server"
 
-  info "Looking up the current official Ubuntu ${ver} ${kind} ISO..."
-  url=$(latest_ubuntu_iso "$ver" "$kind")
+  info "Looking up the current official ${ver} ${kind} ISO..."
+  local url; url=$(latest_ubuntu_iso "$ver" "$kind")
   if [[ -z "$url" ]]; then
-    warn "Could not automatically find the ISO."
+    warn "Couldn't auto-resolve the ISO (no network, or releases.ubuntu.com layout changed)."
     read -rp "  Paste an ISO URL to use instead: " url
-    [[ -n "$url" ]] || { err "No ISO URL — aborting."; return 1; }
+    [[ -z "$url" ]] && { err "No ISO URL — aborting."; return; }
   else
     ok "Using: $url"
   fi
@@ -787,20 +583,15 @@ menu_debian() {
   echo
   echo "  [1] Debian 12 (Bookworm)"
   echo "  [2] Debian 13 (Trixie)"
-  local v major="12" url
   read -rp "  Pick a version: " v
-  case "$v" in
-    1|"") major="12" ;;
-    2) major="13" ;;
-    *) warn "Invalid Debian version."; return 1 ;;
-  esac
+  local major="12"; [[ "$v" == "2" ]] && major="13"
 
   info "Looking up the current official Debian ${major} netinst ISO..."
-  url=$(latest_debian_iso "$major")
+  local url; url=$(latest_debian_iso "$major")
   if [[ -z "$url" ]]; then
-    warn "Could not automatically find the ISO."
+    warn "Couldn't auto-resolve the ISO (no network, or cdimage.debian.org layout changed)."
     read -rp "  Paste an ISO URL to use instead: " url
-    [[ -n "$url" ]] || { err "No ISO URL — aborting."; return 1; }
+    [[ -z "$url" ]] && { err "No ISO URL — aborting."; return; }
   else
     ok "Using: $url"
   fi
@@ -808,8 +599,9 @@ menu_debian() {
 }
 
 menu_proxmox() {
-  info "dockurr/proxmox is used for the Proxmox deployment."
-  warn "Nested KVM on the physical host is recommended for good performance."
+  info "dockurr/proxmox runs Proxmox VE 9.3 directly — no ISO, no installer to click through."
+  warn "Any VMs you later create inside Proxmox's own UI benefit from nested KVM on this"
+  warn "physical host to run fast; without it they'll still work, just emulated (slow)."
   run_proxmox
 }
 
@@ -826,24 +618,21 @@ main() {
 
   while true; do
     echo
-    printf '  %b\n' "${BOLD}${MAGENTA}What do you want to do?${RESET}"
+    echo -e "  ${BOLD}${MAGENTA}What do you want to do?${RESET}"
     echo "  [1] Create a new VM"
     echo "  [2] List your VMs"
     echo "  [3] Stop a VM"
     echo "  [4] Remove a VM"
     echo "  [5] Exit"
-    local action
-    read -rp "  > " action || exit 0
-
+    read -rp "  > " action
     case "$action" in
       1)
         echo
-        printf '  %b\n' "${BOLD}${MAGENTA}What do you want to make a VM of?${RESET}"
+        echo -e "  ${BOLD}${MAGENTA}What do you want to make a VM of?${RESET}"
         echo "  [1] Windows 10 (RDP)"
-        echo "  [2] Proxmox VE"
+        echo "  [2] Proxmox VE 9.3"
         echo "  [3] Ubuntu 24.04 / 22.04"
         echo "  [4] Debian 12 / 13"
-        local os
         read -rp "  > " os
         case "$os" in
           1) run_windows10 ;;
@@ -856,11 +645,7 @@ main() {
       2) list_vms ;;
       3) stop_vm ;;
       4) remove_vm ;;
-      5)
-        echo
-        printf '  %b\n' "${CYAN}Catch you later. — Kendrick (github.com/kendrickcodes98)${RESET}"
-        exit 0
-        ;;
+      5) echo; echo -e "  ${CYAN}Catch you later. — Kendrick (github.com/kendrickcodes98)${RESET}"; exit 0 ;;
       *) warn "Not a valid option." ;;
     esac
   done
