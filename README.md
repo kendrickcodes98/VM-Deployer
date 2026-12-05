@@ -1,39 +1,45 @@
 # KENDRICK CODES — VM Deployer
 
-A simple interactive script for deploying virtual machines and remote desktop environments using Docker, QEMU and KVM.
+Deploy and manage virtual machines through an interactive Bash installer powered by Docker and QEMU/KVM.
 
-## Supported Systems
-
-- Windows 10 (RDP)
-- Proxmox VE 9.3
-- Ubuntu 24.04
-- Ubuntu 22.04
-- Debian 13
-- Debian 12
+Create Windows 10 RDP environments, Proxmox VE instances, Ubuntu VMs, and Debian VMs from one script.
 
 ## Features
 
-- Interactive deployment menu
-- Custom RAM, CPU and disk allocation
-- Choose where VM data is stored
-- Automatic port assignment
-- Random password generation
-- List, stop and remove deployed VMs
-- Automatic container restart
-- Docker installation when required
-- KVM availability detection
+- Interactive menu for creating and managing deployments
+- Windows 10 environment with RDP access
+- Proxmox VE deployment
+- Ubuntu 22.04 and 24.04 options
+- Debian 12 and 13 options
+- Docker-based deployment
+- QEMU/KVM virtualization support
+- Configurable RAM, CPU, and disk allocation
+- Custom storage and port selection
+- Container restart policies
+- View, stop, and remove managed containers
+- Containers remain accessible through normal Docker commands
 
-## Quick Install
+## Supported systems
 
-Run this command as root:
+| System | Available options |
+|---|---|
+| Windows | Windows 10 |
+| Proxmox | Proxmox VE |
+| Ubuntu | 22.04 / 24.04 |
+| Debian | 12 / 13 |
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh | tr -d '\r' | bash
-```
+## Requirements
 
-The command automatically handles Windows-style line endings before running the script.
+- Debian or Ubuntu-based Linux host
+- Root access
+- Docker
+- CPU virtualization support
+- `/dev/kvm` recommended for better performance
+- Sufficient RAM and disk space for your selected VM
 
-## Manual Installation
+The installer checks for required dependencies and can install Docker if it isn't already available.
+
+## Installation
 
 Download the script:
 
@@ -41,51 +47,92 @@ Download the script:
 curl -fsSL https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh -o script.sh
 ```
 
-Fix line endings:
-
-```bash
-sed -i 's/\r$//' script.sh
-```
-
-Make it executable and run it:
+Make it executable:
 
 ```bash
 chmod +x script.sh
-./script.sh
 ```
 
-## Requirements
+Run it as root:
 
-- Linux-based host
-- Root or sudo access
-- Docker
-- KVM support for hardware-accelerated virtualization
-- Sufficient CPU, RAM and disk space for your selected VM
+```bash
+sudo ./script.sh
+```
 
-## Usage
+Or, if you're already logged in as root:
 
-Start the script and follow the interactive menu.
+```bash
+bash script.sh
+```
 
-Choose the operating system you want, configure the resources, select storage and let the script handle deployment.
+## How to use
 
-## Access
+1. Run the script.
+2. Select the deployment you want.
+3. Choose the available OS version.
+4. Configure the VM resources.
+5. Select storage and networking options when prompted.
+6. Confirm the configuration.
+7. Follow the deployment output and connection details.
 
-The script displays the connection details and assigned ports after deployment.
+## Managing deployments
 
-For Windows, connect using an RDP client with the displayed address, port and credentials.
+The script provides an interactive management menu. You can also manage containers directly with Docker.
 
-## Credits
+List containers:
 
-This project uses work from:
+```bash
+docker ps -a
+```
 
-- [dockur/windows](https://github.com/dockur/windows)
-- [dockur/proxmox](https://github.com/dockur/proxmox)
-- [qemux/qemu](https://github.com/qemus/qemu)
+View logs:
 
-## Disclaimer
+```bash
+docker logs -f CONTAINER_NAME
+```
 
-This project is provided as-is, without any warranty or guarantee.
+Stop a container:
 
-Use it at your own risk. I'm not responsible for data loss, server issues, downtime, misconfiguration or any damage caused by using this script.
+```bash
+docker stop CONTAINER_NAME
+```
 
-If your server explodes, don't come crying to me lol.
+Start a container:
+
+```bash
+docker start CONTAINER_NAME
+```
+
+Remove a container:
+
+```bash
+docker rm -f CONTAINER_NAME
+```
+
+## Storage and performance
+
+VM performance depends on your host hardware and allocated resources.
+
+KVM acceleration is recommended. If `/dev/kvm` is unavailable, virtualization may be slower or may not work as expected.
+
+Make sure the selected storage location has enough free space for the VM disk and its associated files.
+
+## Important notes
+
+- Run the installer only on systems you administer.
+- VM images may require time to download and initialize.
+- Windows and Linux installations may require additional setup after deployment.
+- Exposing RDP or other management ports to the public internet can create security risks. Use a trusted private network or VPN where possible.
+- Resource usage depends on the operating system and configuration selected.
+
+## License
+
+Add your preferred license before redistributing this project.
+
+---
+
+**KENDRICK CODES**
+
+GitHub: https://github.com/kendrickcodes98
+
+Project: https://github.com/kendrickcodes98/VM-Deployer
