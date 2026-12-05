@@ -1,32 +1,27 @@
 # KENDRICK CODES — VM Deployer
 
-Deploy and manage virtual machines through an interactive Bash installer powered by Docker and QEMU/KVM.
+A Bash-based VM deployment project built around Docker and QEMU/KVM.
 
-Create Windows 10 RDP environments, Proxmox VE instances, Ubuntu VMs, and Debian VMs from one script.
+**Status: Work in progress**
 
-## Features
+The project is being developed to provide an interactive way to deploy and manage virtual machine environments from a Linux host.
 
-- Interactive menu for creating and managing deployments
-- Windows 10 environment with RDP access
-- Proxmox VE deployment
-- Ubuntu 22.04 and 24.04 options
-- Debian 12 and 13 options
-- Docker-based deployment
-- QEMU/KVM virtualization support
-- Configurable RAM, CPU, and disk allocation
-- Custom storage and port selection
-- Container restart policies
-- View, stop, and remove managed containers
-- Containers remain accessible through normal Docker commands
+## Planned deployments
 
-## Supported systems
+- Windows 10 — RDP environment
+- Proxmox VE
+- Ubuntu 22.04 / 24.04
+- Debian 12 / 13
 
-| System | Available options |
-|---|---|
-| Windows | Windows 10 |
-| Proxmox | Proxmox VE |
-| Ubuntu | 22.04 / 24.04 |
-| Debian | 12 / 13 |
+## Planned features
+
+- Interactive deployment menu
+- Configurable CPU and RAM
+- Custom disk allocation
+- Storage selection
+- Port configuration
+- Docker container management
+- KVM acceleration when available
 
 ## Requirements
 
@@ -34,105 +29,26 @@ Create Windows 10 RDP environments, Proxmox VE instances, Ubuntu VMs, and Debian
 - Root access
 - Docker
 - CPU virtualization support
-- `/dev/kvm` recommended for better performance
-- Sufficient RAM and disk space for your selected VM
-
-The installer checks for required dependencies and can install Docker if it isn't already available.
+- Sufficient RAM and storage
 
 ## Installation
 
-Download the script:
+Once the deployment script is complete:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh -o script.sh
-```
-
-Make it executable:
-
-```bash
 chmod +x script.sh
-```
-
-Run it as root:
-
-```bash
 sudo ./script.sh
 ```
 
-Or, if you're already logged in as root:
+## Project
 
-```bash
-bash script.sh
-```
+**Author:** KENDRICK CODES
 
-## How to use
+**GitHub:** https://github.com/kendrickcodes98
 
-1. Run the script.
-2. Select the deployment you want.
-3. Choose the available OS version.
-4. Configure the VM resources.
-5. Select storage and networking options when prompted.
-6. Confirm the configuration.
-7. Follow the deployment output and connection details.
+**Repository:** https://github.com/kendrickcodes98/VM-Deployer
 
-## Managing deployments
+## Disclaimer
 
-The script provides an interactive management menu. You can also manage containers directly with Docker.
-
-List containers:
-
-```bash
-docker ps -a
-```
-
-View logs:
-
-```bash
-docker logs -f CONTAINER_NAME
-```
-
-Stop a container:
-
-```bash
-docker stop CONTAINER_NAME
-```
-
-Start a container:
-
-```bash
-docker start CONTAINER_NAME
-```
-
-Remove a container:
-
-```bash
-docker rm -f CONTAINER_NAME
-```
-
-## Storage and performance
-
-VM performance depends on your host hardware and allocated resources.
-
-KVM acceleration is recommended. If `/dev/kvm` is unavailable, virtualization may be slower or may not work as expected.
-
-Make sure the selected storage location has enough free space for the VM disk and its associated files.
-
-## Important notes
-
-- Run the installer only on systems you administer.
-- VM images may require time to download and initialize.
-- Windows and Linux installations may require additional setup after deployment.
-- Exposing RDP or other management ports to the public internet can create security risks. Use a trusted private network or VPN where possible.
-- Resource usage depends on the operating system and configuration selected.
-
-## License
-
-Add your preferred license before redistributing this project.
-
----
-
-**KENDRICK CODES**
-
-GitHub: https://github.com/kendrickcodes98
-
-Project: https://github.com/kendrickcodes98/VM-Deployer
+This project is under development. Features listed as planned are not necessarily available in the current script. Do not use the current incomplete script for production deployments.
