@@ -50,7 +50,7 @@ banner() {
  ╩ ╩╚═╝╝╚╝═╩╝╩╚═╩╚═╝╩ ╩  ╚═╝╚═╝═╩╝╚═╝╚═╝
 BANNER
   fi
-  echo -e "${RESET}${DIM}              VM / RDP DEPLOYER  •  github.com/kendrickcodes98${RESET}"
+  echo -e "${RESET}${DIM}              VM / RDP DEPLOYER v2.4  •  github.com/kendrickcodes98${RESET}"
   line
 }
 
@@ -278,7 +278,7 @@ random_pass() { openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c14; }
 # dockurr/proxmox supports PASSWORD_HASH, which avoids PAM's plaintext
 # chpasswd path that can fail on some image revisions.
 password_hash() {
-  openssl passwd -6 -- "$1"
+  openssl passwd -6 "$1"
 }
 
 # Turns user input into a valid whole-number size string for RAM_SIZE/DISK_SIZE.
@@ -505,11 +505,26 @@ run_proxmox() {
   read -rp "  CPU cores to allow [default 4]: " cpu_raw; cpu_raw=${cpu_raw:-4}
   VM_CPU=$(awk -v c="$cpu_raw" 'BEGIN{v=c+0; if(v<1)v=1; printf "%d", v}')
 
-  read -rp "  root password (Enter = random secure password): " VM_PASS
-  if [[ -z "$VM_PASS" ]]; then
-    VM_PASS=$(random_pass)
-    info "Generated password: ${BOLD}${VM_PASS}${RESET}  (save this!)"
-  fi
+  while true; do
+    read -rsp "  root password (minimum 12 characters; Enter = random secure password): " VM_PASS
+    echo
+    if [[ -z "$VM_PASS" ]]; then
+      VM_PASS=$(random_pass)
+      # Ensure generated passwords satisfy the same policy.
+      while [[ ${#VM_PASS} -lt 16 ]]; do VM_PASS+=$(random_pass); done
+      info "Generated password: ${BOLD}${VM_PASS}${RESET}  (save this!)"
+      break
+    fi
+    if [[ ${#VM_PASS} -lt 12 ]]; then
+      warn "Password is too short. Use at least 12 characters."
+      continue
+    fi
+    if [[ "$VM_PASS" == *:* || "$VM_PASS" == *$'\\n'* || "$VM_PASS" == *$'\\r'* ]]; then
+      warn "Password cannot contain a colon or line break."
+      continue
+    fi
+    break
+  done
 
   WEB_PORT=$(choose_port 8006 "the Proxmox web UI (this is HTTPS, not HTTP)")
 
@@ -551,13 +566,22 @@ run_proxmox() {
   )
   [[ "$SSH_ENABLED" == "Y" ]] && args+=(-p "${SSH_PORT}:22")
 
-  if ! docker run "${args[@]}" dockurr/proxmox; then
+  if ! docker run "${args[@]}" dockurr/proxmox:latest; then
     err "docker run failed — no VM was started."
     if docker container inspect "$VM_NAME" >/dev/null 2>&1; then
       warn "A container named '${VM_NAME}' exists. Check it with: docker logs ${VM_NAME}"
     fi
     return 1
   fi
+
+  # Verify that the intended password-hash mode really reached Docker.
+  if ! docker inspect "$VM_NAME" --format '{{range .Config.Env}}{{println .}}{{end}}' |
+       grep -q '^PASSWORD_HASH=.'; then
+    err "Docker did not receive PASSWORD_HASH. Refusing to report a successful deployment."
+    docker logs --tail 40 "$VM_NAME" 2>&1 | sed 's/^/    /' >&2
+    return 1
+  fi
+  ok "Proxmox password hash passed to the container."
 
   if ! wait_for_proxmox "$VM_NAME" "$WEB_PORT"; then return 1; fi
 
