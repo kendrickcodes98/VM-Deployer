@@ -2,7 +2,7 @@
 # Self-heal: if saved with Windows (CRLF) line endings, strip them and re-exec.
 [ -z "${__KCRLF:-}" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -f "${BASH_SOURCE[0]}" ] && [ -r "${BASH_SOURCE[0]}" ] && __ktmp=$(mktemp) && tr -d '\r' < "${BASH_SOURCE[0]}" > "$__ktmp" && export __KCRLF=1 && exec bash "$__ktmp" "$@";
 # ============================================================================
-#  KENDRICK CODES — VM / RDP Deployer v2.1
+#  KENDRICK CODES — VM / RDP Deployer v2.2
 #  github.com/kendrickcodes98
 #
 #  Spins up persistent, 24/7, auto-restarting VMs (Windows 10 RDP, Proxmox VE,
@@ -527,12 +527,61 @@ run_proxmox() {
     return 1
   fi
 
-  if ! verify_running "$VM_NAME"; then return 1; fi
+  if ! wait_for_proxmox "$VM_NAME" "$WEB_PORT"; then return 1; fi
 
   summary "Proxmox VE 9.3" "https://<this-host-ip>:${WEB_PORT}" \
     "It's genuinely ready to use — no installer to click through. The web UI is HTTPS with a self-signed cert, so your browser will warn you the first time; that's expected, just accept it. Nested virt inside the node needs nested KVM support from this physical host to be fast." \
     "Login: root / ${VM_PASS}" \
     "$( [[ $SSH_ENABLED == Y ]] && echo "SSH port: ${SSH_PORT}" )"
+}
+
+# Proxmox takes longer than a couple of seconds to start. Wait for the
+# published web port to answer; .State.Running alone is not readiness.
+wait_for_proxmox() {
+  local name="$1" host_port="$2" timeout_seconds=600 elapsed=0 health=""
+  echo
+  info "Waiting for the Proxmox web service on host port ${host_port}..."
+  info "First startup can take several minutes. Keep this terminal open."
+
+  while (( elapsed < timeout_seconds )); do
+    if ! docker inspect "$name" >/dev/null 2>&1; then
+      err "Container '${name}' disappeared during startup."
+      return 1
+    fi
+
+    local running
+    running=$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)
+    if [[ "$running" != "true" ]]; then
+      err "Proxmox container stopped during startup. Recent logs:"
+      docker logs --tail 60 "$name" 2>&1 | sed 's/^/    /' >&2
+      return 1
+    fi
+
+    health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}no healthcheck{{end}}' "$name" 2>/dev/null)
+    if curl -kLfSs --connect-timeout 2 --max-time 5 \
+      "http://127.0.0.1:${host_port}/" -o /dev/null 2>/dev/null; then
+      ok "Proxmox web service is responding on port ${host_port}."
+      return 0
+    fi
+
+    if (( elapsed == 0 || elapsed % 30 == 0 )); then
+      info "Still starting... ${elapsed}s elapsed (Docker health: ${health})."
+    fi
+    sleep 5
+    elapsed=$((elapsed + 5))
+  done
+
+  err "Proxmox did not become reachable on port ${host_port} within ${timeout_seconds}s."
+  echo
+  warn "Container status:"
+  docker ps -a --filter "name=^/${name}$" --format '    {{.Names}} | {{.Status}} | {{.Ports}}'
+  warn "Recent Proxmox logs:"
+  docker logs --tail 80 "$name" 2>&1 | sed 's/^/    /' >&2
+  echo
+  warn "The container was kept for diagnosis. Check it with:"
+  echo "    docker logs -f ${name}"
+  echo "    docker inspect ${name} --format '{{json .State.Health}}'"
+  return 1
 }
 
 # docker run -d can exit 0 even if the container crashes a moment later
