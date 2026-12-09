@@ -71,7 +71,7 @@ KVM is recommended, but not mandatory. If `/dev/kvm` is unavailable, the script 
 Run this single command on your Linux server:
 
 ```bash
-bash <(curl -fsSL "https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh")
+sudo bash -c 'bash <(curl -fsSL "https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh" | tr -d "\r")'
 ```
 
 The installer will handle the required setup and launch the interactive VM Deployer menu.
