@@ -2,7 +2,7 @@
 # Self-heal: if saved with Windows (CRLF) line endings, strip them and re-exec.
 [ -z "${__KCRLF:-}" ] && [ "${BASH_SOURCE[0]}" = "$0" ] && [ -f "${BASH_SOURCE[0]}" ] && [ -r "${BASH_SOURCE[0]}" ] && __ktmp=$(mktemp) && tr -d '\r' < "${BASH_SOURCE[0]}" > "$__ktmp" && export __KCRLF=1 && exec bash "$__ktmp" "$@";
 # ============================================================================
-#  KENDRICK CODES — VM / RDP Deployer v2.2
+#  KENDRICK CODES — VM / RDP Deployer v2.3
 #  github.com/kendrickcodes98
 #
 #  Spins up persistent, 24/7, auto-restarting VMs (Windows 10 RDP, Proxmox VE,
@@ -275,6 +275,12 @@ choose_port() {
 
 random_pass() { openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c14; }
 
+# dockurr/proxmox supports PASSWORD_HASH, which avoids PAM's plaintext
+# chpasswd path that can fail on some image revisions.
+password_hash() {
+  openssl passwd -6 -- "$1"
+}
+
 # Turns user input into a valid whole-number size string for RAM_SIZE/DISK_SIZE.
 # Bare number = GB (per the prompt). Accepts an explicit M/G suffix too.
 # A fractional GB (e.g. "1.5") is converted to whole megabytes ("1536M")
@@ -468,8 +474,25 @@ run_proxmox() {
     return 1
   fi
   if docker container inspect "$VM_NAME" >/dev/null 2>&1; then
-    err "A container named '${VM_NAME}' already exists. Choose another name or remove the old container first."
-    return 1
+    local managed os_label state health
+    managed=$(docker inspect -f '{{ index .Config.Labels "kendrick.vm" }}' "$VM_NAME" 2>/dev/null)
+    os_label=$(docker inspect -f '{{ index .Config.Labels "kendrick.os" }}' "$VM_NAME" 2>/dev/null)
+    state=$(docker inspect -f '{{.State.Status}}' "$VM_NAME" 2>/dev/null)
+    health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$VM_NAME" 2>/dev/null)
+
+    if [[ "$managed" == "true" && "$os_label" == "proxmox-ve" && ( "$state" == "restarting" || "$health" == "unhealthy" || "$state" == "exited" ) ]]; then
+      warn "Found the failed Proxmox container '${VM_NAME}' (state: ${state}, health: ${health})."
+      info "Recovering it automatically. Existing /var/lib/vz and /var/lib/pve-cluster data will be preserved."
+      docker rm -f "$VM_NAME" >/dev/null || {
+        err "Could not remove the failed container."
+        return 1
+      }
+      ok "Failed container removed; persistent VM data was kept."
+    else
+      err "A container named '${VM_NAME}' already exists (state: ${state}, health: ${health})."
+      warn "It was not removed because it is not clearly a failed managed Proxmox container."
+      return 1
+    fi
   fi
 
   local ram_raw cpu_raw
@@ -497,8 +520,17 @@ run_proxmox() {
 
   choose_storage; resolve_storage_dir
 
-  local docker_mem
+  local docker_mem VM_PASS_HASH
   docker_mem="$(printf '%s' "${VM_RAM:-}" | tr '[:upper:]' '[:lower:]')"
+  VM_PASS_HASH=$(password_hash "$VM_PASS") || {
+    err "Could not generate a secure password hash."
+    return 1
+  }
+  info "Checking for the latest dockurr/proxmox image..."
+  if ! docker pull dockurr/proxmox:latest; then
+    err "Could not update dockurr/proxmox. No new container was created."
+    return 1
+  fi
   if [[ ! "$docker_mem" =~ ^[0-9]+([.][0-9]+)?[gm]$ ]]; then
     err "RAM value is empty or invalid ('${VM_RAM:-unset}'). Refusing to run Docker."
     return 1
@@ -511,7 +543,7 @@ run_proxmox() {
     "${KVM_DOCKER_ARGS[@]}"
     --memory "$docker_mem" --cpus "$VM_CPU"
     -p "${WEB_PORT}:8006"
-    -e PASSWORD="${VM_PASS}"
+    -e PASSWORD_HASH="${VM_PASS_HASH}"
     -e SSH="${SSH_ENABLED}"
     -v "${STORAGE_DIR}/${VM_NAME}/vz:/var/lib/vz"
     -v "${STORAGE_DIR}/${VM_NAME}/pve-cluster:/var/lib/pve-cluster"
