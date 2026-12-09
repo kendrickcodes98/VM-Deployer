@@ -66,18 +66,17 @@ Ubuntu offers Desktop and Server editions. Debian uses the netinst installer.
 
 KVM is recommended, but not mandatory. If `/dev/kvm` is unavailable, the script warns that virtual machines may run in emulation mode and be much slower. If the host is itself a VM, nested virtualization may need to be enabled in its hypervisor.
 
-## Quick start
+### Quick Start
 
-Run these commands on your Linux host:
+Run this single command on your Linux server:
 
 ```bash
-curl -fsSL "https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh" -o vm-deployer.sh
-chmod +x vm-deployer.sh
-sudo ./vm-deployer.sh
+bash <(curl -fsSL "https://raw.githubusercontent.com/kendrickcodes98/VM-Deployer/refs/heads/main/script.sh")
 ```
 
-The script needs root privileges to configure Docker, access virtualization devices, inspect host storage and create VM storage locations.
+The installer will handle the required setup and launch the interactive VM Deployer menu.
 
+**Requirements:** Root access (`root` or `sudo`), an internet connection, and a Debian- or Ubuntu-based Linux system.
 On first launch, it checks the host, installs missing prerequisites, installs Docker if needed, enables the Docker service and checks for KVM.
 
 ## Using the menu
